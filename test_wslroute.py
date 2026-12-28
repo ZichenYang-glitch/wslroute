@@ -23,6 +23,21 @@ print((Path.home() / 'mode').read_text().strip(), 29290)
 """
 
 
+# Run the unchanged installer in its own interpreter with only the release mocked.
+RUN_INSTALLER = """
+import os
+from pathlib import Path
+import runpy
+import sys
+
+sys.argv.pop(0)
+release = (Path.home() / 'osrelease').read_text().strip()
+host = os.uname()
+os.uname = lambda: os.uname_result((host.sysname, host.nodename, release, host.version, host.machine))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
 class Routing(unittest.TestCase):
     def test_truth_table(self):
         select = probe["choose"]
@@ -76,6 +91,13 @@ class Shell(unittest.TestCase):
         for f in installer['FILES']:
             shutil.copyfile(HERE / f, self.source / f)
         (self.source / 'probe.py').write_text(FAKE)
+        # Redirect both the readability check and the read in the disposable hook.
+        self.release = root / 'osrelease'
+        self.release.write_text('6.6.0-microsoft-standard-WSL2\n')
+        hook = self.source / 'hook.bash'
+        script = hook.read_text()
+        self.assertEqual(script.count('/proc/sys/kernel/osrelease'), 2)
+        hook.write_text(script.replace('/proc/sys/kernel/osrelease', '"$HOME/osrelease"'))
         self.fake('codex')
         self.fake('agy')
         self.fake('new-client')
@@ -128,8 +150,16 @@ printf '\\n'
             os.close(slave)
 
     def install(self, *args, code=0):
-        return self.proc(['/usr/bin/python3', '-IS', str(self.source / 'manage.py'),
-                          *args], code=code).stdout
+        return self.proc(['/usr/bin/python3', '-IS', '-c', RUN_INSTALLER,
+                          str(self.source / 'manage.py'), *args], code=code)
+
+    def test_non_wsl_install_rejected(self):
+        self.release.write_text('6.6.0-generic\n')
+        before = self.rc.read_bytes()
+        result = self.install('install', code=1)
+        self.assertIn('This installer targets WSL.', result.stderr)
+        self.assertEqual(self.rc.read_bytes(), before)
+        self.assertFalse((self.root / '.local').exists())
 
     def test_switching_and_custom_values(self):
         out = self.bash('''__wslroute_sync
@@ -212,7 +242,8 @@ echo "${no_proxy-removed}"''').strip(), 'localhost,127.0.0.1,::1\nremoved')
     def test_edited_profiles_rejected(self):
         edited = installer['OLD'].replace(b'fi\n', b'    echo keep\nfi\n', 1)
         self.rc.write_bytes(edited)
-        self.install('install',code=1)
+        result = self.install('install', code=1)
+        self.assertIn('Existing routing block was edited.', result.stderr)
         self.assertEqual(self.rc.read_bytes(),edited)
 
     def test_real_prompt_round_trip(self):
