@@ -18,7 +18,13 @@ def read_profile(path=CONFIG):
     if not isinstance(data, dict) or set(data) - set(DEFAULT):
         raise ValueError("unknown profile fields")
     profile = {**DEFAULT, **data}
-    addr = ipaddress.IPv4Interface(profile["tun_address"])
+    address = profile["tun_address"]
+    if not isinstance(address, str):
+        raise ValueError("tun_address must be an IPv4 interface string")
+    prefix = address.partition("/")[2]
+    if not prefix.isascii() or not prefix.isdecimal():
+        raise ValueError("tun_address requires a numeric CIDR prefix")
+    addr = ipaddress.IPv4Interface(address)
     port = profile["http_port"]
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("invalid port")

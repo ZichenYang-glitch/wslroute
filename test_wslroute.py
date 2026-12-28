@@ -1,15 +1,18 @@
 """Offline tests. All changes are confined to a temporary, disposable user tree."""
 import ipaddress
 import fcntl
+import json
 import os
 import pty
 from pathlib import Path
 import runpy
 import shutil
+import socket
 import subprocess
 import tempfile
 import termios
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 probe = runpy.run_path(str(HERE / 'probe.py'))
@@ -62,16 +65,64 @@ class Routing(unittest.TestCase):
         routes.clear()
         self.assertEqual(check(), 'unknown')
 
-    def test_bad_profile(self):
+    def test_profiles(self):
         with tempfile.TemporaryDirectory() as wd:
             path = Path(wd) / 'config.json'
-            for data in ('{}', '{"http_port":0}', '{"http_port":true}', '{"anything":"bad"}'):
-                path.write_text(data)
-                if data == '{}':
-                    self.assertEqual(probe['read_profile'](path)[1], 29290)
-                else:
+            default = (ipaddress.IPv4Interface('172.19.0.1/30'), 29290)
+            self.assertEqual(probe['read_profile'](path), default)
+            path.write_text('{}')
+            self.assertEqual(probe['read_profile'](path), default)
+            for prefix in range(33):
+                address = f'10.8.0.7/{prefix}'
+                path.write_text(json.dumps(dict(tun_address=address, http_port=8081)))
+                self.assertEqual(probe['read_profile'](path),
+                                 (ipaddress.IPv4Interface(address), 8081))
+
+    def test_bad_profile(self):
+        invalid = [True, False, 1234, None, '10.8.0.7', '10.8.0.7/', '10.8.0.7/33',
+                   '10.8.0.7/255.255.255.0', '10.8.0.7/24/8', '10.8.0.7/+8',
+                   '10.8.0.999/24', '::1/128']
+        profiles = [dict(tun_address=value) for value in invalid]
+        profiles.extend([dict(http_port=0), dict(http_port=True), dict(anything='bad')])
+        with tempfile.TemporaryDirectory() as wd:
+            path = Path(wd) / 'config.json'
+            for profile in profiles:
+                with self.subTest(profile=profile):
+                    path.write_text(json.dumps(profile))
                     with self.assertRaises(ValueError):
                         probe['read_profile'](path)
+
+    def test_loopback(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+            server.bind(('127.0.0.1', 0))
+            port = server.getsockname()[1]
+            self.assertEqual(probe['loopback'](port), 'closed')
+            server.listen()
+            self.assertEqual(probe['loopback'](port), 'open')
+
+    def test_observe_custom_profile(self):
+        with tempfile.TemporaryDirectory() as wd, socket.socket() as server:
+            server.bind(('127.0.0.1', 0))
+            port = server.getsockname()[1]
+            config = Path(wd) / '.config/wslroute/config.json'
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps(dict(tun_address='10.8.0.7/32', http_port=port)))
+            # CONFIG is bound when probe.py is loaded.
+            with mock.patch.dict(os.environ, HOME=wd):
+                observe = runpy.run_path(str(HERE / 'probe.py'))['observe']
+
+            ordinary = [{'dev': 'eth0', 'prefsrc': '192.0.2.5', 'gateway': '192.0.2.1'}]
+            tunnel = [{'dev': 'vpn7', 'prefsrc': '10.8.0.7'}]
+            addresses = [{'addr_info': [{'local': '10.8.0.7', 'prefixlen': 32}]}]
+            replies = [subprocess.CompletedProcess([], 0, stdout=json.dumps(data))
+                       for data in (ordinary, ordinary, tunnel, addresses)]
+            with mock.patch('os.uname') as uname, mock.patch('subprocess.run', side_effect=replies):
+                uname.return_value.release = '6.6.0-microsoft-standard-WSL2'
+                self.assertEqual(observe(), ('waiting', port))
+                server.listen()
+                self.assertEqual(observe(), ('proxy', port))
+                with mock.patch('socket.socket', side_effect=AssertionError('unexpected TCP probe')):
+                    self.assertEqual(observe(), ('tun', port))
 
 
 class Shell(unittest.TestCase):
