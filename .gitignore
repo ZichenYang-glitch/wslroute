@@ -1,0 +1,22 @@
+# Local configuration and backups
+.env
+.env.*
+/config.json
+/.local/
+/.config/
+/.bashrc*
+/bashrc-*
+*.bak
+*.log
+
+# Python and developer tools
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.idea/
+.vscode/
+*~
+.DS_Store
+Thumbs.db
+*.zip

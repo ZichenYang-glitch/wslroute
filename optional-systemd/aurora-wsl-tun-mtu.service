@@ -1,0 +1,12 @@
+[Unit]
+Description=Set the MTU of the Aurora TUN interface mirrored into WSL
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/aurora-wsl-tun-mtu
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[Unit]
+Description=Prefer Aurora DNS in WSL while its mirrored TUN is the default route
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -S /usr/local/sbin/aurora-wsl-tun-dns watch
+ExecStopPost=/usr/bin/python3 -I -S /usr/local/sbin/aurora-wsl-tun-dns restore
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/mnt/wsl
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET
+UMask=0022
+
+[Install]
+WantedBy=multi-user.target

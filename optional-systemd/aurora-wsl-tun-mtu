@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -u
+set -o pipefail
+
+readonly aurora_address=172.19.0.1/30
+readonly aurora_mtu=1280
+
+[[ "$(wslinfo --networking-mode)" == mirrored ]] || exit 0
+
+apply_mtu() {
+    local adapter current_mtu
+    adapter=$(ip -o -4 address show to "${aurora_address%/*}/32" |
+        awk -v address="$aurora_address" '$4 == address { print $2; exit }')
+    [[ -n "$adapter" ]] || return 0
+
+    # Aurora exposes an on-link default route when its TUN carries internet traffic.
+    ip -4 route show default dev "$adapter" |
+        awk '$1 == "default" && $2 != "via" { found = 1 } END { exit !found }' ||
+        return 0
+
+    read -r current_mtu 2>/dev/null <"/sys/class/net/$adapter/mtu" || return 0
+    if (( current_mtu > aurora_mtu )); then
+        ip link set dev "$adapter" mtu "$aurora_mtu" &&
+            printf 'Set Aurora TUN interface %s MTU to %s\n' "$adapter" "$aurora_mtu"
+    fi
+}
+
+ip -o -4 monitor link address route | {
+    apply_mtu
+    while IFS= read -r event; do
+        case "$event" in
+            *" mtu "*|*" $aurora_address "*|default*|"Deleted default"*)
+                apply_mtu
+                ;;
+        esac
+    done
+}
+exit 1

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Standalone entry for scripts, tasks and shells without the interactive hook.
+__wr_dir=$(/usr/bin/readlink -f -- "${BASH_SOURCE[0]}") || exit 1
+__wr_dir=${__wr_dir%/*}
+unset __wr_hook
+__wr_paused=0
+. "$__wr_dir/route.bash" || exit 1
+__wslroute_cli "$@"
