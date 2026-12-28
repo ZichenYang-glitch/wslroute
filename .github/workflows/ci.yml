@@ -31,17 +31,16 @@ jobs:
         run: python3 -IS test_wslroute.py
 
   windows:
-    name: Windows diagnostics on ${{ matrix.shell }}
+    name: Windows diagnostics
     runs-on: windows-2025
     timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        shell: [powershell, pwsh]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test Windows detection with simulated routes and listeners
-        shell: ${{ matrix.shell }}
+      - name: Test Windows PowerShell 5.1
+        shell: powershell
+        run: .\tests\test-windows.ps1
+      - name: Test PowerShell 7
+        shell: pwsh
         run: .\tests\test-windows.ps1
