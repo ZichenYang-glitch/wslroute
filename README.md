@@ -1,5 +1,7 @@
 # WSLRoute
 
+[![CI](https://github.com/ZichenYang-glitch/wslroute/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ZichenYang-glitch/wslroute/actions/workflows/ci.yml) · [MIT](LICENSE)
+
 **在 WSL 里切换系统代理和 TUN，继续用同一个 Bash 终端。**
 
 [English](README.en.md) · [设计与兼容性](DESIGN.md) · [排查连接问题](#排查连接问题) · [卸载](#卸载)
@@ -27,7 +29,7 @@ configured_endpoint=http://127.0.0.1:29290  matched_http_vars=0/4
 
 ## 快速开始
 
-已验证的环境为 Windows 11、WSL 2 镜像网络、Ubuntu 24.04、Bash 5.2、Python 3.12 和 iproute2。初始参数适配 Aurora Slim。其他代理软件请先核对地址和端口。
+已验证的环境为 Windows 11、WSL 2 镜像网络、Ubuntu 24.04、Bash 5.2、Python 3.12 和 iproute2。默认配置对应 Aurora Slim。更换代理客户端时，请在安装前[核对 TUN 地址和 HTTP 端口](#适配其他代理客户端)。
 
 **1. 在 WSL 中检查环境**
 
@@ -41,10 +43,10 @@ python3 --version
 
 **2. 获取源码并预检**
 
-在 WSL 中用普通用户运行。访问私有仓库需要 GitHub 仓库权限和已配置的 SSH，下载 ZIP 后也可以直接进入解压目录。
+在 WSL 中用普通用户运行。也可以[下载源码 ZIP](https://github.com/ZichenYang-glitch/wslroute/archive/refs/heads/main.zip)，解压后在源码目录执行预检。
 
 ```bash
-git clone git@github.com:ZichenYang-glitch/wslroute.git
+git clone https://github.com/ZichenYang-glitch/wslroute.git
 cd wslroute
 python3 -IS manage.py install --dry-run
 ```
@@ -100,9 +102,14 @@ wslroute doctor
 - **限定信任范围。** 用户层只连接指定的回环端口，无法校验监听进程身份、Windows 代理开关或上游节点质量。仅在信任该端口归属的环境中使用。工具不提供断网保护，未配置代理的程序在切换期间可能直接联网。
 - **不依赖网卡名称。** 通过内核选路和地址前缀识别 TUN。网卡从 `eth5` 变成其他编号也可以继续识别。
 
-## 配置其他端口
+## 适配其他代理客户端
 
-默认不用创建配置文件。需要调整时，在 `~/.config/wslroute/config.json` 中填写实际的 TUN 网卡 IPv4 地址和 Windows 本地 HTTP 代理端口。
+核心逻辑按 IPv4 路由和本地端口判断，不读取客户端品牌或进程名。其他客户端需要同时满足两个条件。
+
+- 系统代理模式提供 WSL 可访问的 `127.0.0.1` HTTP 代理端口，或支持 HTTP 的混合端口。仅提供 SOCKS 的端口不适用。
+- TUN 模式下，`ip -4 route get 1.1.1.1` 的 `src` 是 TUN 网卡地址，且该条路由不带 `via`。用 `ip -4 addr show` 核对对应网卡的前缀长度。按目标分流或经网关转发的 TUN 可能不符合这一条件。
+
+下面是默认值。使用默认值时无需创建配置文件。需要调整时，在 `~/.config/wslroute/config.json` 中填写实际的 TUN 网卡 IPv4 地址和 Windows 本地 HTTP 代理端口。
 
 ```json
 {
@@ -111,7 +118,7 @@ wslroute doctor
 }
 ```
 
-`tun_address` 填网卡地址和前缀，不能只填网段。代理主机固定为 `127.0.0.1`。修改端口前请清理旧端口留下的手动设置，修改后新开终端。该配置只影响用户层。
+例如，实际地址为 `198.18.0.1/30`、端口为 `7890` 时，分别替换这两项。`tun_address` 必须同时包含 IPv4 地址和数字前缀，`http_port` 必须是 1 到 65535 之间的整数。代理主机固定为 `127.0.0.1`。修改端口前请清理旧端口留下的手动设置，修改后新开终端。该配置只影响用户层。
 
 ## 排查连接问题
 
@@ -126,15 +133,28 @@ wslroute doctor
 
 **Codex 兼容处理**在代理模式下生效，普通 Codex 交互和执行命令会使用 `--no-daemon`，避免复用继承旧代理的后台。已指定远程连接、独立模式或后台管理命令时保留原参数。其他程序直接继承环境，无需列入名单。是否采用标准代理变量取决于各自的网络库。
 
+### Multica 等后台启动器
+
+已经运行的守护进程不会读取交互式 Bash 的新变量。若终端能用而 Multica 的 Codex 连接超时，可以查看 [Multica 启动示例](examples/multica/)。它让后续启动的 `codex app-server` 单独判断当前出口。示例需要手动启用，默认安装不改变后台服务。
+
 ### Windows 双端自检
 
-如果使用 Aurora Slim 默认端口、`tun0` 和 Windows 版 Codex，可在项目目录的 Windows PowerShell 中运行以下命令。
+在项目目录下打开允许执行该脚本的 Windows PowerShell 或 PowerShell 7。只查看 Windows 模式时，无需安装 Codex，也不会启动 WSL 或发起外部请求。
 
 ```powershell
-& .\Check-Aurora.ps1 -Distro Ubuntu-24.04
+.\Check-Aurora.ps1 -ModeOnly
+.\Check-Aurora.ps1 -ModeOnly -ProxyPort 7890 -TunAlias 'OtherTun' -ProxyProcessName 'ExampleClient'
 ```
 
-该脚本会检查 Windows 代理开关、端口归属和 WSL 路由，并使用两端的 Codex 网络诊断。它会访问服务端点，不会发送模型对话。请分别查看 HTTP 与 WebSocket 行，退出码为 0 时也可能有警告。
+第二行演示如何传入你自己的端口、Windows 接口别名和进程名（不含 `.exe`）。脚本独立读取 Windows 设置，不加载 WSL 的 JSON。它识别单一的 `127.0.0.1:端口` 系统代理和指定网卡的 IPv4 默认路由。代理与 TUN 同时开启时返回 `conflict`。监听进程未匹配时返回 `waiting`。PAC、按协议配置代理和拆分默认路由超出自检范围。
+
+如果 Windows 和 WSL 都装有支持 `doctor --network-only` 的 Codex，可省略 `-ModeOnly` 执行双端检查。
+
+```powershell
+.\Check-Aurora.ps1 -Distro Ubuntu-24.04
+```
+
+只有明确识别到 `proxy` 或 `tun` 才会继续检查 WSL 路由，并访问 Codex 服务端点。这不会发送模型对话。请分别查看 HTTP 与 WebSocket 行，退出码为 0 时也可能有警告。
 
 ### 可选的 DNS 与 MTU 服务
 
@@ -142,11 +162,13 @@ wslroute doctor
 
 ## 测试与卸载
 
-在 WSL 中以普通用户从源码目录运行离线测试。测试使用临时用户目录和模拟客户端，不需要模型账户。
+在 WSL 或 Ubuntu 中以普通用户从源码目录运行离线测试。测试使用临时用户目录、交互式 Bash、模拟路由和真实回环端口，不需要模型账户。
 
 ```bash
 python3 -IS test_wslroute.py
 ```
+
+Windows 离线测试可运行 `.\tests\test-windows.ps1`。[CI](https://github.com/ZichenYang-glitch/wslroute/actions/workflows/ci.yml) 在Ubuntu 22.04、24.04 和两种 PowerShell 中执行测试。Windows 测试模拟注册表、路由和监听进程。实际 WSL 镜像网络、代理节点和服务端 TLS 需要按[实机清单](DESIGN.md#验证清单)另行验证。
 
 ### 卸载
 
@@ -171,3 +193,7 @@ wslroute uninstall
 | `~/.local/state/wslroute/` | 安装前的 Bash 配置备份，卸载后保留 |
 
 备份可能含有个人环境设置，提交问题时请勿上传。建议提供 WSL 版本、网络模式、Bash 版本和经脱敏的 `wslroute status` 输出。
+
+## 许可
+
+本项目使用 [MIT 许可证](LICENSE)。欢迎参考[贡献指南](CONTRIBUTING.md)提交兼容性测试和问题报告。
