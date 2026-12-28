@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Bash and Python on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check script syntax
+        run: |
+          for file in hook.bash route.bash wslroute optional-systemd/aurora-wsl-tun-mtu; do
+            bash -n "$file"
+          done
+          python3 -IS -m py_compile manage.py probe.py optional-systemd/aurora-wsl-tun-dns
+      - name: Test routing and interactive Bash in temporary homes
+        run: python3 -IS test_wslroute.py
+
+  windows:
+    name: Windows diagnostics on ${{ matrix.shell }}
+    runs-on: windows-2025
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Windows detection with simulated routes and listeners
+        shell: ${{ matrix.shell }}
+        run: .\tests\test-windows.ps1
