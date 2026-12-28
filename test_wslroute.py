@@ -277,6 +277,43 @@ echo "${no_proxy-removed}"''').strip(), 'localhost,127.0.0.1,::1\nremoved')
         self.assertIn('<$(touch BAD)><x y>', self.cli('run','agy','$(touch BAD)','x y'))
         self.assertFalse((self.root/'BAD').exists())
 
+    def multica_path(self, *, include_client=True):
+        daemon = self.root / 'daemon bin'
+        daemon.mkdir()
+        shutil.copy(HERE / 'examples/multica/codex', daemon)
+        # Never search the host PATH, even when testing a missing client.
+        self.env['PATH'] = f'{daemon}:{self.bin}' if include_client else str(daemon)
+
+    def test_multica_mode_switch(self):
+        self.install('install')
+        self.multica_path()
+        args = ['codex', 'app-server', 'a b']
+        self.assertEqual(self.proc(args).stdout, f'[{URL},{URL},{URL},{URL}]<app-server><a b>\n')
+        (self.root / 'mode').write_text('tun')
+        self.env.update(http_proxy=URL, HTTP_PROXY=URL, https_proxy=URL, HTTPS_PROXY=URL)
+        self.assertEqual(self.proc(args).stdout, '[,,,]<app-server><a b>\n')
+
+    def test_multica_manual_proxy(self):
+        self.install('install')
+        self.multica_path()
+        self.env.update(https_proxy='http://manual.invalid:8080')
+        for mode in ('proxy', 'tun'):
+            (self.root / 'mode').write_text(mode)
+            self.assertEqual(self.proc(['codex', 'exec']).stdout,
+                             '[,,http://manual.invalid:8080,]<exec>\n')
+
+    def test_multica_without_install(self):
+        self.multica_path()
+        self.env.update(HTTP_PROXY=URL)
+        self.assertEqual(self.proc(['codex', 'app-server', 'a b']).stdout,
+                         f'[,{URL},,]<app-server><a b>\n')
+
+    def test_multica_missing_client(self):
+        self.multica_path(include_client=False)
+        result = self.proc(['codex', 'app-server'], code=127)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('Multica needs a second, executable codex on PATH.', result.stderr)
+
     def test_profile_lifecycle(self):
         for before in [b'# keep\n'+installer['OLD'], b'# environment\n', b'# no newline']:
             self.rc.write_bytes(before)

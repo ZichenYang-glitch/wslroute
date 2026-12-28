@@ -1,0 +1,21 @@
+#!/bin/bash
+# Only prepend this directory to the Multica daemon's PATH.
+# Keep app-server's argv, stdio and signal handling intact.
+real=
+while IFS= read -r candidate; do
+    [[ $candidate == /* && -x $candidate && ! $candidate -ef ${BASH_SOURCE[0]} ]] || continue
+    real=$candidate
+    break
+done < <(type -aP codex)
+if [[ -z $real ]]; then
+    printf 'Multica needs a second, executable codex on PATH.\n' >&2
+    exit 127
+fi
+
+__wr_dir=$HOME/.local/share/wslroute
+if [[ -r $__wr_dir/route.bash && -r $__wr_dir/probe.py ]]; then
+    # Refresh per child, including after a mode switch while the daemon was idle.
+    . "$__wr_dir/route.bash" || exit 1
+    __wslroute_sync
+fi
+exec "$real" "$@"
